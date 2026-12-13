@@ -2,33 +2,34 @@
 import pytesseract
 from PIL import Image
 import io
+import shutil
+import os
 
 
-# Tesseract installation path (Windows)
-# Change this if Tesseract is installed elsewhere.
+# Detect Tesseract installation automatically
+tesseract_path = shutil.which("tesseract")
 
-pytesseract.pytesseract.tesseract_cmd = (
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-)
+if tesseract_path:
+    pytesseract.pytesseract.tesseract_cmd = tesseract_path
+
+elif os.name == "nt":
+    # Windows fallback path
+    windows_path = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+
+    if os.path.exists(windows_path):
+        pytesseract.pytesseract.tesseract_cmd = windows_path
 
 
 def extract_text_from_image(file_bytes):
-
     """
-    Extract text from an image using OCR.
+    Extract text from an image using Tesseract OCR.
+    Supports Windows and Streamlit Cloud (Linux).
     """
 
     try:
-
-        # Convert bytes into an image
-        image = Image.open(
-            io.BytesIO(file_bytes)
-        )
-
-        # Convert image into RGB
+        image = Image.open(io.BytesIO(file_bytes))
         image = image.convert("RGB")
 
-        # Extract text using Tesseract
         extracted_text = pytesseract.image_to_string(
             image,
             lang="eng"
@@ -37,7 +38,4 @@ def extract_text_from_image(file_bytes):
         return extracted_text.strip()
 
     except Exception as e:
-
-        raise RuntimeError(
-            f"Image OCR failed: {e}"
-        )
+        raise RuntimeError(f"Image OCR failed: {e}")
