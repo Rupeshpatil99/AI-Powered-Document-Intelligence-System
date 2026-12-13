@@ -7,11 +7,13 @@ from modules.pdf_extractor import extract_text_from_pdf
 from modules.ocr_engine import extract_text_from_image
 from modules.document_analyzer import analyze_document
 from modules.ai_chat import chat_with_document
+from modules.model_status import check_ollama
 
-
-# =========================================
-# 1. PAGE CONFIGURATION
-# =========================================
+from modules.rag_engine import (
+    split_into_chunks,
+    create_embeddings,
+    retrieve_relevant_context
+)
 
 st.set_page_config(
     page_title="DocuMind AI",
@@ -19,11 +21,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
-
-
-# =========================================
-# 2. CUSTOM CSS
-# =========================================
 
 st.markdown("""
 <style>
@@ -80,11 +77,6 @@ div[data-testid="stFileUploader"] {
 </style>
 """, unsafe_allow_html=True)
 
-
-# =========================================
-# 3. SESSION STATE
-# =========================================
-
 defaults = {
     "document_text": "",
     "analysis_result": None,
@@ -98,11 +90,6 @@ for key, value in defaults.items():
 
     if key not in st.session_state:
         st.session_state[key] = value
-
-
-# =========================================
-# 4. SIDEBAR
-# =========================================
 
 with st.sidebar:
 
@@ -128,7 +115,19 @@ with st.sidebar:
 
     st.markdown("### AI Configuration")
 
-    st.success("● Ollama Connected")
+    status = check_ollama()
+
+if status["connected"] and status["model_available"]:
+    st.success("Ollama Connected")
+    st.caption("Qwen 2.5 3B Ready")
+
+elif status["connected"]:
+    st.warning("Ollama Running")
+    st.caption("Qwen model not installed")
+
+else:
+    st.error("Ollama Disconnected")
+    st.caption(status["message"])
 
     st.caption("Model: Qwen 2.5 3B")
 
@@ -143,13 +142,11 @@ with st.sidebar:
         st.session_state.file_id = None
         st.session_state.file_name = None
         st.session_state.chat_history = []
+        st.session_state.pop("rag_chunks", None)
+        st.session_state.pop("rag_embeddings", None)
+        st.session_state.pop("rag_file_id", None)
 
         st.rerun()
-
-
-# =========================================
-# 5. DOCUMENT UPLOAD FUNCTION
-# =========================================
 
 def process_document(uploaded_file):
 
@@ -165,11 +162,6 @@ def process_document(uploaded_file):
 
     return text
 
-
-# =========================================
-# 6. HEADER
-# =========================================
-
 st.markdown(
     '<div class="main-title">DocuMind AI</div>',
     unsafe_allow_html=True
@@ -181,11 +173,6 @@ st.markdown(
 )
 
 st.write("")
-
-
-# =========================================
-# 7. DASHBOARD
-# =========================================
 
 if page == "🏠 Dashboard":
 
@@ -262,18 +249,11 @@ if page == "🏠 Dashboard":
 
     if st.session_state.file_name:
 
-        st.info(
-            f"Active document: {st.session_state.file_name}"
-        )
+        st.info(f"Active document: {st.session_state.file_name}")
 
     else:
 
         st.info("No document uploaded yet.")
-
-
-# =========================================
-# 8. UPLOAD DOCUMENT
-# =========================================
 
 elif page == "📤 Upload Document":
 
@@ -300,6 +280,9 @@ elif page == "📤 Upload Document":
             st.session_state.document_text = ""
             st.session_state.analysis_result = None
             st.session_state.chat_history = []
+            st.session_state.pop("rag_chunks", None)
+            st.session_state.pop("rag_embeddings", None)
+            st.session_state.pop("rag_file_id", None)
             st.session_state.file_id = current_id
             st.session_state.file_name = uploaded_file.name
 
@@ -359,11 +342,6 @@ elif page == "📤 Upload Document":
 
                     st.error(str(e))
 
-
-# =========================================
-# 9. OCR WORKSPACE
-# =========================================
-
 elif page == "🔍 OCR Workspace":
 
     st.subheader("OCR Extraction Workspace")
@@ -409,11 +387,6 @@ elif page == "🔍 OCR Workspace":
     else:
 
         st.warning("Please upload and extract a document first.")
-
-
-# =========================================
-# 10. AI DOCUMENT ANALYSIS
-# =========================================
 
 elif page == "🤖 AI Analysis":
 
@@ -478,79 +451,298 @@ elif page == "🤖 AI Analysis":
         st.warning("Upload a document first.")
 
 
-# =========================================
-# 11. CHAT WITH DOCUMENT
-# =========================================
+elif page == "🤖 AI Analysis":
 
-elif page == "💬 Chat with Document":
+    st.title("🤖 AI Document Analysis")
+    st.write("Intelligent document insights powered by Qwen 2.5 3B.")
 
-    st.subheader("Chat with Your Document 💬")
-
-    text = st.session_state.document_text
-
-    if text:
-
-        st.caption(
-            "Ask questions about your uploaded document."
-        )
-
-        # Display previous messages
-        for message in st.session_state.chat_history:
-
-            with st.chat_message(message["role"]):
-
-                st.markdown(message["content"])
-
-        # Chat input
-        question = st.chat_input(
-            "Ask something about your document..."
-        )
-
-        if question:
-
-            st.session_state.chat_history.append(
-                {
-                    "role": "user",
-                    "content": question
-                }
-            )
-
-            with st.chat_message("user"):
-
-                st.markdown(question)
-
-            with st.chat_message("assistant"):
-
-                with st.spinner("Qwen is thinking..."):
-
-                    try:
-
-                        answer = chat_with_document(
-                            text,
-                            question
-                        )
-
-                        st.markdown(answer)
-
-                        st.session_state.chat_history.append(
-                            {
-                                "role": "assistant",
-                                "content": answer
-                            }
-                        )
-
-                    except Exception as e:
-
-                        st.error(str(e))
+    if not st.session_state.document_text:
+        st.warning("Please upload and extract a document first.")
 
     else:
 
-        st.warning("Upload a document before starting a chat.")
+        if st.button("🚀 Analyze Document", type="primary"):
 
+            with st.spinner("AI is analyzing your document..."):
+                try:
+                    result = analyze_document(
+                        st.session_state.document_text
+                    )
 
-# =========================================
-# 12. EXPORT CENTER
-# =========================================
+                    st.session_state.analysis_result = result
+
+                    st.success("Document analysis completed!")
+
+                except Exception as e:
+                    st.error(f"Analysis failed: {e}")
+
+        result = st.session_state.analysis_result
+
+        if result:
+
+            document_type = str(
+                result.get("document_type", "Other")
+            ).strip().lower()
+
+            st.divider()
+
+            st.subheader(
+                f"📄 Document Type: {result.get('document_type', 'Unknown')}"
+            )
+
+            # COMMON INFORMATION
+            st.subheader("📌 Extracted Information")
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric(
+                "Name",
+                str(result.get("name") or "Not found")
+            )
+
+            col2.metric(
+                "Document Date",
+                str(result.get("document_date") or "Not found")
+            )
+
+            col3.metric(
+                "Total Amount",
+                str(result.get("total_amount") or "Not found")
+            )
+
+            details = result.get("extracted_data", {})
+
+            # INVOICE DASHBOARD
+            if "invoice" in document_type:
+
+                st.divider()
+                st.subheader("🧾 Invoice Details")
+
+                c1, c2, c3 = st.columns(3)
+
+                c1.metric(
+                    "Invoice Number",
+                    str(result.get("invoice_number") or "N/A")
+                )
+
+                c2.metric(
+                    "Tax Amount",
+                    str(result.get("tax_amount") or "N/A")
+                )
+
+                c3.metric(
+                    "Total Amount",
+                    str(result.get("total_amount") or "N/A")
+                )
+
+                st.write("**Additional Invoice Information**")
+                st.json(details)
+
+            # RESUME DASHBOARD
+            elif "resume" in document_type:
+
+                st.divider()
+                st.subheader("👨‍💻 Resume Analysis")
+
+                st.write("### Contact Information")
+
+                st.write(
+                    "**Email:**",
+                    details.get("email", "Not found")
+                )
+
+                st.write(
+                    "**Phone:**",
+                    details.get("phone", "Not found")
+                )
+
+                st.write(
+                    "**Location:**",
+                    details.get("location", "Not found")
+                )
+
+                st.write("### Skills")
+
+                skills = details.get("skills", [])
+
+                if isinstance(skills, list) and skills:
+                    st.write(", ".join(map(str, skills)))
+                else:
+                    st.info("No skills found.")
+
+                st.write("### Education")
+                st.json(details.get("education", []))
+
+                st.write("### Work Experience")
+                st.json(details.get("work_experience", []))
+
+                st.write("### Certifications")
+                st.json(details.get("certifications", []))
+
+                st.write("### Projects")
+                st.json(details.get("projects", []))
+
+            # BANK STATEMENT DASHBOARD
+            elif "bank" in document_type:
+
+                st.divider()
+                st.subheader("🏦 Bank Statement Analysis")
+
+                c1, c2 = st.columns(2)
+
+                c1.metric(
+                    "Opening Balance",
+                    str(details.get("opening_balance", "N/A"))
+                )
+
+                c2.metric(
+                    "Closing Balance",
+                    str(details.get("closing_balance", "N/A"))
+                )
+
+                st.write(
+                    "**Account Holder:**",
+                    details.get("account_holder_name", "Not found")
+                )
+
+                st.write(
+                    "**Bank:**",
+                    details.get("bank_name", "Not found")
+                )
+
+                transactions = details.get("transactions", [])
+
+                if isinstance(transactions, list) and transactions:
+
+                    st.subheader("Transaction History")
+
+                    df = pd.DataFrame(transactions)
+
+                    st.dataframe(
+                        df,
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    csv_data = df.to_csv(index=False).encode("utf-8")
+
+                    st.download_button(
+                        "⬇️ Download Transactions CSV",
+                        data=csv_data,
+                        file_name="bank_transactions.csv",
+                        mime="text/csv"
+                    )
+
+                else:
+                    st.info("No transactions found.")
+
+            # OTHER DOCUMENTS
+            else:
+
+                st.divider()
+                st.subheader("📑 Other Document Information")
+                st.json(details)
+
+            # IMPORTANT INFORMATION
+            st.divider()
+            st.subheader("⭐ Important Information")
+
+            important = result.get(
+                "important_information", []
+            )
+
+            if important:
+                for item in important:
+                    st.write(f"• {item}")
+            else:
+                st.info("No additional information found.")
+
+            # COMPLETE JSON
+            st.divider()
+            with st.expander("View Complete JSON Output"):
+                st.json(result)
+
+            json_data = json.dumps(
+                result,
+                indent=4,
+                ensure_ascii=False
+            )
+
+            st.download_button(
+                "⬇️ Download Complete JSON",
+                data=json_data,
+                file_name="document_analysis.json",
+                mime="application/json"
+            )
+
+elif page == "💬 Chat with Document":
+
+    st.subheader("Chat with your document")
+
+    if not st.session_state.document_text:
+
+        st.warning("Upload and extract a document before chatting.")
+
+    else:
+
+        for message in st.session_state.chat_history:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
+
+        prompt = st.chat_input("Ask a question about your document...")
+
+        if prompt:
+
+            try:
+
+                # Build the document index only once per uploaded document.
+                if (
+                    "rag_chunks" not in st.session_state
+                    or st.session_state.get("rag_file_id")
+                    != st.session_state.file_id
+                ):
+
+                    with st.spinner("Creating document embeddings..."):
+
+                        chunks = split_into_chunks(
+                            st.session_state.document_text
+                        )
+
+                        embeddings = create_embeddings(chunks)
+
+                        st.session_state.rag_chunks = chunks
+                        st.session_state.rag_embeddings = embeddings
+                        st.session_state.rag_file_id = st.session_state.file_id
+
+                with st.spinner("Searching relevant document information..."):
+
+                    context = retrieve_relevant_context(
+                        prompt,
+                        st.session_state.rag_chunks,
+                        st.session_state.rag_embeddings,
+                        top_k=4
+                    )
+
+                answer = chat_with_document(
+                    st.session_state.document_text,
+                    prompt,
+                    st.session_state.chat_history,
+                    context
+                )
+
+                st.session_state.chat_history.extend([
+                    {"role": "user", "content": prompt},
+                    {"role": "assistant", "content": answer}
+                ])
+
+                with st.chat_message("user"):
+                    st.markdown(prompt)
+
+                with st.chat_message("assistant"):
+                    st.markdown(answer)
+
+            except Exception as e:
+                st.error(f"Unable to answer your question: {e}")
 
 elif page == "📥 Export Results":
 
@@ -601,11 +793,6 @@ elif page == "📥 Export Results":
     else:
 
         st.warning("No document available for export.")
-
-
-# =========================================
-# 13. FOOTER
-# =========================================
 
 st.divider()
 

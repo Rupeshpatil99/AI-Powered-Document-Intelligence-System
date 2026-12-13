@@ -1,55 +1,61 @@
 
 import ollama
 
-
 MODEL = "qwen2.5:3b"
 
 
-def chat_with_document(document_text, question):
-
+def chat_with_document(
+    document_text,
+    question,
+    chat_history=None,
+    retrieved_context=None
+):
     """
-    Answer user questions using document content.
+    Answer questions using retrieved document context
+    and previous conversation messages.
     """
 
-    prompt = f"""
-You are an intelligent Document AI assistant.
+    context = retrieved_context or document_text[:15000]
 
-Use ONLY the document information below.
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are an intelligent Document AI assistant. "
+                "Answer using only the supplied document context. "
+                "Do not invent information. "
+                "If the answer is not present, say: "
+                "Information not found in the document."
+            )
+        },
+        {
+            "role": "user",
+            "content": (
+                "Relevant document sections:\n\n" + context
+            )
+        }
+    ]
 
-DOCUMENT CONTENT:
-{document_text[:15000]}
+    if chat_history:
+        for chat in chat_history:
+            if chat.get("role") in ["user", "assistant"]:
+                messages.append({
+                    "role": chat["role"],
+                    "content": chat["content"]
+                })
 
-USER QUESTION:
-{question}
-
-Instructions:
-
-1. Answer in simple English.
-2. Use information from the document only.
-3. Do not invent facts.
-4. If the answer is unavailable, say:
-   Information not found in the document.
-5. Keep the answer clear and relevant.
-"""
+    messages.append({
+        "role": "user",
+        "content": question
+    })
 
     try:
-
         response = ollama.chat(
             model=MODEL,
-            messages=[
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ]
+            messages=messages
         )
 
-        answer = response["message"]["content"]
-
-        return answer
+        return response["message"]["content"]
 
     except Exception as e:
-
-        raise RuntimeError(
-            f"AI chat failed: {e}"
-        )
+        raise RuntimeError(f"AI chat failed: {e}")
