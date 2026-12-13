@@ -1,23 +1,37 @@
 
-import ollama
+import os
 import json
+import ollama
+import streamlit as st
+from google import genai
 
-MODEL = "qwen2.5:3b"
+
+LOCAL_MODEL = "qwen2.5:3b"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+def get_setting(key, default=None):
+    try:
+        return st.secrets.get(key, os.getenv(key, default))
+    except Exception:
+        return os.getenv(key, default)
 
 
 def analyze_document(document_text):
     """
-    Identify document type and extract relevant information
-    using Qwen 2.5 3B.
+    Classify documents and extract structured information
+    using local Ollama or cloud Gemini.
     """
 
     if not document_text or not document_text.strip():
         raise ValueError("No document text available for analysis.")
 
+    provider = get_setting("AI_PROVIDER", "ollama").lower()
+
     prompt = f"""
 You are an expert Document Intelligence AI.
 
-Analyze the document and identify its type.
+Analyze the following document and identify its type.
 
 DOCUMENT CONTENT:
 {document_text[:15000]}
@@ -27,8 +41,6 @@ Identify whether the document is:
 2. Resume
 3. Bank Statement
 4. Other
-
-Extract information according to the document type.
 
 For an INVOICE, extract:
 - Vendor name
@@ -67,18 +79,15 @@ For OTHER documents, extract:
 - Important dates
 - Important information
 
-Return ONLY valid JSON using this structure:
-
-{{
-    "document_type": "",
-    "name": null,
-    "invoice_number": null,
-    "document_date": null,
-    "total_amount": null,
-    "tax_amount": null,
-    "extracted_data": {{}},
-    "important_information": []
-}}
+Return a JSON object with these keys:
+- document_type
+- name
+- invoice_number
+- document_date
+- total_amount
+- tax_amount
+- extracted_data
+- important_information
 
 Rules:
 - Never invent information.
@@ -91,21 +100,49 @@ Rules:
 """
 
     try:
-        response = ollama.chat(
-            model=MODEL,
-            messages=[
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            format="json"
-        )
+        if provider == "ollama":
 
-        result = response["message"]["content"]
+            response = ollama.chat(
+                model=LOCAL_MODEL,
+                messages=[
+                    {"role": "user", "content": prompt}
+                ],
+                format="json"
+            )
+
+            result = response["message"]["content"]
+
+        elif provider == "gemini":
+
+            api_key = get_setting("GEMINI_API_KEY")
+
+            if not api_key:
+                raise ValueError(
+                    "GEMINI_API_KEY is missing from Streamlit Secrets."
+                )
+
+            client = genai.Client(api_key=api_key)
+
+            response = client.models.generate_content(
+                model=get_setting("GEMINI_MODEL", GEMINI_MODEL),
+                contents=prompt,
+                config={
+                    "response_mime_type": "application/json"
+                }
+            )
+
+            result = response.text
+
+            if not result:
+                raise ValueError("Gemini returned an empty response.")
+
+        else:
+            raise ValueError(
+                f"Unsupported AI provider: {provider}"
+            )
+
         data = json.loads(result)
 
-        # Validate the basic output structure
         if not isinstance(data, dict):
             raise ValueError("AI response must be a JSON object.")
 

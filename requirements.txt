@@ -5,3 +5,4 @@ ollama
 PyMuPDF
 pytesseract
 Pillow
+google-genai

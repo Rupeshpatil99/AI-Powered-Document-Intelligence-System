@@ -1,7 +1,20 @@
 
+import os
 import ollama
+import streamlit as st
+from google import genai
 
-MODEL = "qwen2.5:3b"
+
+LOCAL_MODEL = "qwen2.5:3b"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+def get_setting(key, default=None):
+    """Read configuration from Streamlit Secrets or environment."""
+    try:
+        return st.secrets.get(key, os.getenv(key, default))
+    except Exception:
+        return os.getenv(key, default)
 
 
 def chat_with_document(
@@ -11,51 +24,85 @@ def chat_with_document(
     retrieved_context=None
 ):
     """
-    Answer questions using retrieved document context
-    and previous conversation messages.
+    Answer document questions using Ollama locally
+    or Gemini in cloud deployment.
     """
+
+    provider = get_setting("AI_PROVIDER", "ollama").lower()
 
     context = retrieved_context or document_text[:15000]
 
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "You are an intelligent Document AI assistant. "
-                "Answer using only the supplied document context. "
-                "Do not invent information. "
-                "If the answer is not present, say: "
-                "Information not found in the document."
-            )
-        },
-        {
-            "role": "user",
-            "content": (
-                "Relevant document sections:\n\n" + context
-            )
-        }
-    ]
+    system_prompt = """
+You are an intelligent Document AI assistant.
+
+Answer using only the supplied document context.
+Do not invent information.
+
+If the answer is not present, say:
+Information not found in the document.
+"""
+
+    history_text = ""
 
     if chat_history:
         for chat in chat_history:
-            if chat.get("role") in ["user", "assistant"]:
-                messages.append({
-                    "role": chat["role"],
-                    "content": chat["content"]
-                })
+            role = chat.get("role")
 
-    messages.append({
-        "role": "user",
-        "content": question
-    })
+            if role in ["user", "assistant"]:
+                history_text += (
+                    f"\n{role.upper()}: {chat.get('content', '')}\n"
+                )
+
+    prompt = f"""
+{system_prompt}
+
+DOCUMENT CONTEXT:
+{context}
+
+PREVIOUS CONVERSATION:
+{history_text}
+
+CURRENT QUESTION:
+{question}
+
+Provide a clear and accurate answer.
+"""
 
     try:
-        response = ollama.chat(
-            model=MODEL,
-            messages=messages
-        )
+        if provider == "ollama":
+            response = ollama.chat(
+                model=LOCAL_MODEL,
+                messages=[
+                    {"role": "user", "content": prompt}
+                ]
+            )
 
-        return response["message"]["content"]
+            return response["message"]["content"]
+
+        elif provider == "gemini":
+            api_key = get_setting("GEMINI_API_KEY")
+
+            if not api_key:
+                raise ValueError(
+                    "GEMINI_API_KEY is missing from Streamlit Secrets."
+                )
+
+            client = genai.Client(api_key=api_key)
+
+            response = client.models.generate_content(
+                model=get_setting("GEMINI_MODEL", GEMINI_MODEL),
+                contents=prompt
+            )
+
+            if not response.text:
+                raise ValueError("Gemini returned an empty response.")
+
+            return response.text
+
+        else:
+            raise ValueError(
+                f"Unsupported AI provider: {provider}"
+            )
 
     except Exception as e:
         raise RuntimeError(f"AI chat failed: {e}")
