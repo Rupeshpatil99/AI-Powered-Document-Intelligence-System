@@ -1,7 +1,0 @@
-
-streamlit
-pandas
-ollama
-PyMuPDF
-pytesseract
-Pillow
