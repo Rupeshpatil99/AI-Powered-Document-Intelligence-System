@@ -117,36 +117,24 @@ with st.sidebar:
 
     status = check_ollama()
 
+
 if status["connected"] and status["model_available"]:
-    st.success("Ollama Connected")
-    st.caption("Qwen 2.5 3B Ready")
+    if status["provider"] == "gemini":
+        st.success("Gemini API Configured")
+        st.caption("Cloud AI Provider")
+    else:
+        st.success("Ollama Connected")
+        st.caption("Qwen 2.5 3B Ready")
 
 elif status["connected"]:
-    st.warning("Ollama Running")
-    st.caption("Qwen model not installed")
+    st.warning(status["message"])
 
 else:
-    st.error("Ollama Disconnected")
+    st.error("AI Provider Disconnected")
     st.caption(status["message"])
 
-    st.caption("Model: Qwen 2.5 3B")
 
-    st.caption("Processing: Local LLM")
 
-    st.divider()
-
-    if st.button("🗑️ Clear Current Document"):
-
-        st.session_state.document_text = ""
-        st.session_state.analysis_result = None
-        st.session_state.file_id = None
-        st.session_state.file_name = None
-        st.session_state.chat_history = []
-        st.session_state.pop("rag_chunks", None)
-        st.session_state.pop("rag_embeddings", None)
-        st.session_state.pop("rag_file_id", None)
-
-        st.rerun()
 
 def process_document(uploaded_file):
 

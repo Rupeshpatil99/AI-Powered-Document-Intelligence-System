@@ -1,42 +1,57 @@
 
+import os
+import re
 import ollama
 import numpy as np
+import streamlit as st
 
 EMBED_MODEL = "nomic-embed-text"
 
 
-def split_into_chunks(text, chunk_size=1000, overlap=150):
-    """
-    Divide document text into smaller overlapping chunks.
-    """
+def get_provider():
+    try:
+        return st.secrets.get(
+            "AI_PROVIDER",
+            os.getenv("AI_PROVIDER", "ollama")
+        ).lower()
+    except Exception:
+        return os.getenv("AI_PROVIDER", "ollama").lower()
 
+
+def split_into_chunks(text, chunk_size=1000, overlap=150):
     if not text or not text.strip():
         return []
 
     chunks = []
     start = 0
+    step = chunk_size - overlap
 
     while start < len(text):
-        end = start + chunk_size
-
-        chunk = text[start:end].strip()
+        chunk = text[start:start + chunk_size].strip()
 
         if chunk:
             chunks.append(chunk)
 
-        start += chunk_size - overlap
+        start += step
 
     return chunks
 
 
-def create_embeddings(chunks):
-    """
-    Convert text chunks into numerical vectors.
-    """
+def tokenize(text):
+    return set(re.findall(r"\b[a-zA-Z0-9]+\b", text.lower()))
 
+
+def create_embeddings(chunks):
     if not chunks:
         return []
 
+    provider = get_provider()
+
+    # Cloud mode: lightweight keyword retrieval
+    if provider == "gemini":
+        return [list(tokenize(chunk)) for chunk in chunks]
+
+    # Local mode: Ollama vector embeddings
     response = ollama.embed(
         model=EMBED_MODEL,
         input=chunks
@@ -45,14 +60,54 @@ def create_embeddings(chunks):
     return response["embeddings"]
 
 
-def retrieve_relevant_context(question, chunks, embeddings, top_k=4):
-    """
-    Find the document chunks most relevant to the question.
-    """
-
+def retrieve_relevant_context(
+    question,
+    chunks,
+    embeddings,
+    top_k=4
+):
     if not chunks or not embeddings:
         return "No document context available."
 
+    provider = get_provider()
+
+    # Cloud mode: keyword-based retrieval
+    if provider == "gemini":
+        question_words = tokenize(question)
+
+        if not question_words:
+            return "\n\n".join(chunks[:top_k])
+
+        scores = []
+
+        for chunk in chunks:
+            chunk_words = tokenize(chunk)
+
+            common_words = question_words.intersection(
+                chunk_words
+            )
+
+            score = len(common_words) / len(question_words)
+            scores.append(score)
+
+        best_indices = sorted(
+            range(len(scores)),
+            key=lambda i: scores[i],
+            reverse=True
+        )[:top_k]
+
+        selected_chunks = [
+            chunks[i]
+            for i in best_indices
+            if scores[i] > 0
+        ]
+
+        if not selected_chunks:
+            return "No relevant information found in the document."
+
+        return "\n\n".join(selected_chunks)
+
+    # Local mode: vector similarity using Nomic
     question_response = ollama.embed(
         model=EMBED_MODEL,
         input=question
@@ -65,12 +120,8 @@ def retrieve_relevant_context(question, chunks, embeddings, top_k=4):
 
     chunk_vectors = np.array(embeddings, dtype=float)
 
-    # Calculate cosine similarity
     question_norm = np.linalg.norm(question_vector)
-    chunk_norms = np.linalg.norm(
-        chunk_vectors,
-        axis=1
-    )
+    chunk_norms = np.linalg.norm(chunk_vectors, axis=1)
 
     denominator = chunk_norms * question_norm
 
@@ -81,7 +132,6 @@ def retrieve_relevant_context(question, chunks, embeddings, top_k=4):
         where=denominator != 0
     )
 
-    # Select the most relevant chunks
     best_indices = np.argsort(similarities)[::-1][:top_k]
 
     selected_chunks = [
